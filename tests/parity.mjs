@@ -1,8 +1,8 @@
 import * as NodeFileSystem from '@effect/platform-node-shared/NodeFileSystem'
-import { Effect, FileSystem } from 'effect'
+import { Effect, FileSystem, Option } from 'effect'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, rm, mkdir, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, mkdir, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -24,7 +24,11 @@ const inspect = (plan, convert) => Effect.runPromise(Effect.match(plan, {
 async function expected(name) {
   return [
     await inspect(fs.exists(name), value => value),
-    await inspect(fs.stat(name), info => ({ kind: info.type.toLowerCase(), size: Number(info.size) })),
+    await inspect(fs.stat(name), info => ({
+      kind: info.type.toLowerCase(),
+      size: Number(info.size),
+      modified_at_ms: Option.getOrNull(info.mtime)?.getTime() ?? null,
+    })),
     await inspect(fs.readFile(name), bytes => Buffer.from(bytes).toString('base64')),
   ]
 }
@@ -44,6 +48,11 @@ try {
     const value = Buffer.alloc(lengths[i] ?? (i * 19) % 113)
     for (let j = 0; j < value.length; j++) value[j] = (i * 7 + j * 11) % 256
     await writeFile(join(root, name), value)
+    // Exercise both sides of a half millisecond on files and their links.
+    if (i < 4) {
+      const seconds = [1.0004, 1.0006, 1700000000.0004, 1700000000.0006][i]
+      await utimes(join(root, name), seconds, seconds)
+    }
     await symlink(name, join(root, 'link-' + i))
     await symlink('absent-' + i, join(root, 'broken-' + i))
     names.push(name, 'link-' + i, 'broken-' + i, name + '/child')

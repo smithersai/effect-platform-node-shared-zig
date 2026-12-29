@@ -201,3 +201,54 @@ test "Linux limits count bytes in each filename separately" {
     @memset(&full, '/');
     try t.expectError(error.NameTooLong, fs.stat(&full));
 }
+
+test "Numeric Node file dates round to the later millisecond at ties and respect Date limits" {
+    const limit = 8_640_000_000_000_000;
+    const samples = [_]struct { ns: i96, ms: ?i64 }{
+        .{ .ns = 0, .ms = 0 },
+        .{ .ns = 499_999, .ms = 0 },
+        .{ .ns = 500_000, .ms = 1 },
+        .{ .ns = 500_001, .ms = 1 },
+        .{ .ns = -500_001, .ms = -1 },
+        .{ .ns = -500_000, .ms = 0 },
+        .{ .ns = -1_500_000, .ms = -1 },
+        .{ .ns = -999_999_999, .ms = -1_000 },
+        .{ .ns = 1_700_000_000_000_499_999, .ms = 1_700_000_000_001 },
+        .{ .ns = limit * 1_000_000, .ms = limit },
+        .{ .ns = -limit * 1_000_000, .ms = -limit },
+        .{ .ns = (limit + 1) * 1_000_000, .ms = null },
+        .{ .ns = -(limit + 1) * 1_000_000, .ms = null },
+        .{ .ns = std.math.maxInt(i96), .ms = null },
+        .{ .ns = std.math.minInt(i96), .ms = null },
+    };
+    for (samples) |sample| try t.expectEqual(sample.ms, api.modifiedAtMs(.{ .nanoseconds = sample.ns }, .number));
+}
+
+test "BigInt stat truncates towards zero and providers choose the date independently" {
+    const limit = 8_640_000_000_000_000;
+    try t.expectEqual(@as(?i64, 1), api.modifiedAtMs(.{ .nanoseconds = 1_999_999 }, .bigint));
+    try t.expectEqual(@as(?i64, -1), api.modifiedAtMs(.{ .nanoseconds = -1_999_999 }, .bigint));
+    try t.expectEqual(@as(?i64, limit), api.modifiedAtMs(.{ .nanoseconds = limit * 1_000_000 }, .bigint));
+    try t.expectEqual(null, api.modifiedAtMs(.{ .nanoseconds = (limit + 1) * 1_000_000 }, .bigint));
+    try t.expectEqual(null, api.modifiedAtMs(.{ .nanoseconds = std.math.minInt(i96) }, .bigint));
+
+    const Host = struct {
+        fn stat(ctx: ?*anyopaque, dir: std.Io.Dir, name: []const u8, options: std.Io.Dir.StatFileOptions) std.Io.Dir.StatFileError!std.Io.File.Stat {
+            var entry = try t.io.vtable.dirStatFile(ctx, dir, name, options);
+            entry.mtime = .{ .nanoseconds = 1_000_600_000 };
+            return entry;
+        }
+    };
+    var table = t.io.vtable.*;
+    table.dirStatFile = Host.stat;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    const current = api.NodeFileSystem{ .io = .{ .userdata = t.io.userdata, .vtable = &table }, .dir = tmp.dir };
+    var older = current;
+    older.stat_mode = .number;
+    const entry = api.Metadata{ .path = "." };
+    const plan = entry.stat();
+    try t.expectEqual(@as(?i64, 1000), plan.provideService(api.FileSystem, &current).run().success.modified_at_ms);
+    try t.expectEqual(@as(?i64, 1001), plan.provideService(api.FileSystem, &older).run().success.modified_at_ms);
+    try t.expectEqual(@as(?i64, 1000), plan.provideService(api.FileSystem, &current).run().success.modified_at_ms);
+}

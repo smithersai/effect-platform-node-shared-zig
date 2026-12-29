@@ -53,7 +53,32 @@ pub const Failure = struct {
 pub const Info = struct {
     kind: enum { file, directory, other },
     size: u64,
+    /// The Node Date projection. Null when outside the JavaScript Date range.
+    modified_at_ms: ?i64 = null,
 };
+
+/// Node stat with bigint enabled truncates fractional milliseconds.
+/// Ordinary numeric stat rounds to the nearest millisecond.
+pub const StatMode = enum { bigint, number };
+
+/// Project a native timestamp to Stats.mtime.getTime() in the selected
+/// mode. Keep the original timestamp for native ordering and expiry.
+pub fn modifiedAtMs(time: std.Io.Timestamp, mode: StatMode) ?i64 {
+    const limit = 8_640_000_000_000_000;
+    if (mode == .bigint) {
+        const ms = @divTrunc(time.nanoseconds, std.time.ns_per_ms);
+        return if (@abs(ms) > limit) null else @intCast(ms);
+    }
+    // Match the two parts of a timespec before rounding. Converting the
+    // entire nanosecond count to a double first can move a half-ms tie.
+    const seconds: f64 = @floatFromInt(@divFloor(time.nanoseconds, std.time.ns_per_s));
+    const nanos: f64 = @floatFromInt(@mod(time.nanoseconds, std.time.ns_per_s));
+    const ms = seconds * std.time.ms_per_s + nanos / std.time.ns_per_ms;
+    const lower = @floor(ms);
+    // Math.round chooses the later millisecond even before the Unix epoch.
+    const rounded = if (ms - lower >= 0.5) lower + 1 else lower;
+    return if (@abs(rounded) > limit) null else @intFromFloat(rounded);
+}
 
 fn validate(path: Text) !void {
     if (path.len == 0) return error.FileNotFound;
@@ -65,6 +90,8 @@ fn validate(path: Text) !void {
 pub const NodeFileSystem = struct {
     io: std.Io,
     dir: std.Io.Dir,
+    /// Match Effect 4.1.1 and 4.2.1 by default. Use number for 4.0.0-rc.108.
+    stat_mode: StatMode = .bigint,
 
     pub fn stat(self: *const NodeFileSystem, path: Text) !Info {
         try validate(path);
@@ -85,6 +112,7 @@ pub const NodeFileSystem = struct {
                 else => .other,
             },
             .size = entry.size,
+            .modified_at_ms = modifiedAtMs(entry.mtime, self.stat_mode),
         };
     }
 

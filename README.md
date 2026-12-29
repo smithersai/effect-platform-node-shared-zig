@@ -93,8 +93,21 @@ produces a failure instead.
 | Operation | Successful result | Boundary |
 |---|---|---|
 | `Metadata.exists()` | A Boolean | Missing paths and broken links return false. Other errors propagate. |
-| `Metadata.stat()` | `Info` with a kind and byte size | The kind is file, directory or other. Links follow their targets. |
+| `Metadata.stat()` | `Info` with a kind, byte size and modification time | The kind is file, directory or other. Links follow their targets. |
 | `Read.readFile()` | A new byte slice, including an empty slice for an empty file | Supply `allocator`, `path` and an inclusive `max_bytes`. Each successful result must be freed with that allocator. |
+
+`Info.modified_at_ms` follows the Node stat mode used by the caller.
+For example, a timestamp of 1.0006 seconds gives different results.
+
+| `NodeFileSystem.stat_mode` | Reference | Milliseconds |
+|---|---|---|
+| `.bigint` (default) | Effect 4.1.1 and 4.2.1 truncate toward zero | 1,000 |
+| `.number` | Effect 4.0.0-rc.108 rounds to nearest, with ties toward the later instant | 1,001 |
+
+Use `platform.modifiedAtMs(timestamp, mode)` to compare a native
+`std.Io.Timestamp` with a Node file date. Values outside the JavaScript
+Date range give `null`. Keep the original nanoseconds for native ordering
+and expiration decisions. Different instants can give the same value.
 
 The methods return plans. Call `.provideService(platform.FileSystem, &fs)`
 on the plan, then `.run()`. Keep the request, path, allocator, directory
@@ -153,7 +166,8 @@ zig build parity
 [The comparison](tests/parity.mjs) creates a disposable directory, runs
 the original service, reads the same paths through Zig and then checks
 the original service again. It compares bytes, file kinds, sizes,
-presence and selected error categories, including link cycles and
-invalid paths. The harness removes its temporary directory on exit.
+modification times, presence and selected error categories, including
+link cycles and invalid paths. The harness removes its temporary directory
+on exit.
 
 [MIT license](LICENSE)
