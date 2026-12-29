@@ -446,3 +446,36 @@ test "bad URL arguments preserve the method and cause without hiding allocation 
     try t.expectEqual(.out_of_memory, oom.reason);
     try t.expectEqual(error.OutOfMemory, oom.cause);
 }
+
+test "scoped file reads release their finalizer on success, failure and missing service" {
+    const Observer = struct {
+        count: u8 = 0,
+        last: ?fx.ScopeExit = null,
+
+        fn note(self: *@This(), tag: fx.ScopeExit) void {
+            self.count += 1;
+            self.last = tag;
+        }
+    };
+    var observer: Observer = .{};
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "input", .data = "abc" });
+    const fs = provider(tmp.dir);
+    var request = api.Read{ .path = "input", .allocator = t.allocator, .max_bytes = 3 };
+    const notify = fx.addFinalizer(api.Failure, &observer, Observer.note);
+    const plan = fx.scoped(1, notify.andThen(request.readFile()));
+    const bound = plan.provideService(api.FileSystem, &fs);
+    const bytes = bound.run().success;
+    defer t.allocator.free(bytes);
+    try t.expectEqual(fx.ScopeExit.success, observer.last.?);
+    try t.expectEqualStrings("abc", bytes);
+
+    request.max_bytes = 2;
+    try t.expect(bound.run().failure.reason == .too_large);
+    try t.expectEqual(fx.ScopeExit.failure, observer.last.?);
+    try t.expect(plan.run() == .defect);
+    try t.expectEqual(fx.ScopeExit.defect, observer.last.?);
+    try t.expectEqual(3, observer.count);
+    try t.expectEqualStrings("abc", bytes);
+}

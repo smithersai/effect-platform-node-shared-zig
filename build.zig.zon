@@ -5,8 +5,8 @@
     .fingerprint = 0xfd6c7bc8a4b09c84,
     .dependencies = .{
         .effect = .{
-            .url = "https://github.com/smithersai/effect-zig/archive/a943bb60d90f7f8ca5325c3db12a48c9dde96033.tar.gz",
-            .hash = "effect-0.1.0-LB4iIbQoAQCFTPNlibmKUSNe5KF7jylm8yHEhU2ujRCy",
+            .url = "https://github.com/smithersai/effect-zig/archive/4630856e0dfc0ff25b2031f256d5fd6bbe782086.tar.gz",
+            .hash = "effect-0.1.0-LB4iIcRjAQDyVzGIgoJsLqi1ZiIo9Hd1w3ZHwFIEwFGV",
         },
         .node_url = .{
             .url = "https://github.com/smithersai/node-url-zig/archive/6b7672353d9c1a82d5178e43864c22027d10b445.tar.gz",
@@ -17,5 +17,5 @@
             .hash = "node_path-0.1.0-TO7dmT6AAADOq9sa0ri7OvKVxcI4uTBW2eDk3i3pc9q7",
         },
     },
-    .paths = .{ "build.zig", "build.zig.zon", "src", "examples", "tests", "README.md", "LICENSE" },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "examples", "tests", "README.md", "CHANGELOG.md", "LICENSE" },
 }

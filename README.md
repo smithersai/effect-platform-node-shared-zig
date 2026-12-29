@@ -89,6 +89,57 @@ Change the request path to `absent.txt` and rerun it in the fresh project.
 Expect `build file present = false`. A file used as a parent directory
 produces a failure instead.
 
+## Share the Effect runtime
+
+An application using only this module can take its Effect types from
+`platform.effect`. For example, the following check belongs in the sibling
+application's `src/main.zig` at file scope.
+
+```zig
+comptime {
+    if (!@hasDecl(platform.effect, "scoped")) @compileError("Update the Effect pin");
+}
+```
+
+For a separate direct import, copy the entire `.effect` dependency
+from [build.zig.zon](build.zig.zon) into the application's manifest.
+In the same place as the other executable imports, add these lines.
+
+```zig
+const fx = b.dependency("effect", .{ .target = target, .optimize = optimize });
+exe.root_module.addImport("effect", fx.module("effect"));
+```
+
+Add this second check to `src/main.zig` and run `zig build run`.
+Expect the same output as before.
+
+```zig
+comptime {
+    if (@import("effect") != platform.effect) @compileError("Different Effect modules");
+}
+```
+
+Zig types from different package revisions are distinct even if the
+compiler prints identical names. This candidate uses
+[effect-zig 4630856](https://github.com/smithersai/effect-zig/commit/4630856e0dfc0ff25b2031f256d5fd6bbe782086).
+Match the archive, package hash, target and optimization mode across
+all imports. Using an independent checkout through `.path` can create
+a second module. Keep the package manager's hash check enabled.
+
+### Upgrade and rollback
+
+From the [previous candidate](https://github.com/smithersai/effect-platform-node-shared-zig/commit/ae9b5d347b260b6f5ac43ade596b216e03967ff7),
+save the original dependency entries and the sibling application's
+source and output. Update the library, run the unchanged application
+and compare its output, then try the two runtime checks above.
+The file check still prints `build file present = true` for `build.zig`
+and `build file present = false` for a missing file. A successful
+`readFile` still returns caller-owned bytes after the scope closes.
+
+There is no stored state to migrate. To roll back, restore the previous
+library and consumer files together and rerun the starter. Remove the
+scratch clone and application when finished.
+
 ## Service contracts
 
 | Operation | Successful result | Boundary |
