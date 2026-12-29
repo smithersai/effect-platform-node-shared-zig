@@ -398,3 +398,51 @@ test "a command without typed failures can still report a defect" {
     try t.expectEqual(1, api.NodeRuntime.runMain(&command, &did_report, .{ .report = Report.write }));
     try t.expect(did_report);
 }
+
+test "file URL plans choose a dialect at run time and own every result" {
+    const request = api.FileUrl{ .allocator = t.allocator, .input = .{ .fromFileUrl = "file:///d:/src%20dir/main.ts?rev=2" } };
+    const plan = request.plan();
+    try t.expect(plan.run() == .defect);
+    const win = plan.provideService(api.Path, api.NodePath.layerWin32);
+    const first = win.run().success;
+    defer t.allocator.free(first);
+    const second = win.run().success;
+    defer t.allocator.free(second);
+    try t.expect(first.ptr != second.ptr);
+    try t.expectEqualStrings("d:\\src dir\\main.ts", first);
+    try t.expectEqualStrings(first, second);
+    const posix = plan.provideService(api.Path, api.NodePath.layerPosix).run().success;
+    defer t.allocator.free(posix);
+    try t.expectEqualStrings("/d:/src dir/main.ts", posix);
+}
+
+test "relative module path can be encoded again" {
+    const request = api.FileUrl{ .allocator = t.allocator, .input = .{ .resolve = .{
+        .base = "file:///my%20project/scripts/build.ts",
+        .reference = "../README.md",
+    } } };
+    const path = request.plan().provideService(api.Path, api.NodePath.layerPosix).run().success;
+    defer t.allocator.free(path);
+    try t.expectEqualStrings("/my project/README.md", path);
+    const encoder = api.FileUrl{ .allocator = t.allocator, .input = .{ .toFileUrl = path } };
+    const href = encoder.plan().provideService(api.Path, api.NodePath.layerPosix).run().success;
+    defer t.allocator.free(href);
+    try t.expectEqualStrings("file:///my%20project/README.md", href);
+}
+
+test "bad URL arguments preserve the method and cause without hiding allocation failure" {
+    const request = api.FileUrl{ .allocator = t.allocator, .input = .{ .fromFileUrl = "file:///C:/a%5cb" } };
+    const err = request.plan().provideService(api.Path, api.NodePath.layerWin32).run().failure;
+    try t.expectEqual(.fromFileUrl, err.method);
+    try t.expectEqual(.bad_argument, err.reason);
+    try t.expectEqual(error.EncodedSeparator, err.cause);
+    const bad_path = api.FileUrl{ .allocator = t.allocator, .input = .{ .toFileUrl = "../relative" } };
+    const missing = bad_path.plan().provideService(api.Path, api.NodePath.layerPosix).run().failure;
+    try t.expectEqual(.toFileUrl, missing.method);
+    try t.expectEqual(error.NotAbsolute, missing.cause);
+    var empty = std.heap.FixedBufferAllocator.init(&.{});
+    const valid = api.FileUrl{ .allocator = empty.allocator(), .input = .{ .toFileUrl = "/valid" } };
+    const oom = valid.plan().provideService(api.Path, api.NodePath.layerPosix).run().failure;
+    try t.expectEqual(.out_of_memory, oom.reason);
+    try t.expectEqual(error.OutOfMemory, oom.cause);
+}

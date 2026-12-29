@@ -6,14 +6,15 @@ The same plan can inspect a different checkout on its next run.
 
 This package implements a synchronous command runner and read-only services from
 [`@effect/platform-node-shared` 4.2.1](https://www.npmjs.com/package/@effect/platform-node-shared/v/4.2.1).
-It composes [effect-zig](https://github.com/smithersai/effect-zig)
-and [node-path-zig](https://github.com/smithersai/node-path-zig).
+It composes [effect-zig](https://github.com/smithersai/effect-zig),
+[node-path-zig](https://github.com/smithersai/node-path-zig) and
+[node-url-zig](https://github.com/smithersai/node-url-zig).
 The implementation runs synchronously in Zig.
 
 ## Read the example file
 
 Start with Zig 0.17.1 and Git on Linux x86-64. Use an empty directory.
-The initial build downloads two pinned public Zig packages from GitHub.
+The initial build downloads three pinned public Zig packages from GitHub.
 It needs network access and a writable cache. No credentials or Node
 installation are needed for the example and unit tests.
 
@@ -214,9 +215,52 @@ file are separate operations. This package provides no confinement or
 protection against concurrent path replacement.
 
 The read limit bounds the returned bytes. Allocation overhead can exceed
-that size. The API omits writes, watchers, streams, file URLs, permission
+that size. The API omits writes, watchers, streams, permission
 metadata and asynchronous interruption. Node error messages, arbitrary
 JavaScript strings and device files are outside the comparison.
+
+## Convert a local file URL
+
+Use a `FileUrl` request to convert an absolute path to a serialized href
+(`.toFileUrl`), convert a serialized href to a path (`.fromFileUrl`) or
+resolve a simple relative module reference (`.resolve`). Each plan
+looks up the `Path` provider on every run. A missing service is a defect.
+
+For example, replace `src/main.zig` in the sibling project with this code
+and run `zig build run`. Expect `/my app/README.md` on standard error.
+
+```zig
+const std = @import("std");
+const platform = @import("platform");
+
+pub fn main() !void {
+    const a = std.heap.page_allocator;
+    const request = platform.FileUrl{ .allocator = a, .input = .{ .resolve = .{
+        .base = "file:///my%20app/scripts/build.ts",
+        .reference = "../README.md",
+    } } };
+    const plan = request.plan().provideService(platform.Path, platform.NodePath.layerPosix);
+    switch (plan.run()) {
+        .success => |path| {
+            defer a.free(path);
+            std.debug.print("{s}\n", .{path});
+        },
+        .failure => |err| return err.cause,
+        else => return error.UnexpectedExit,
+    }
+}
+```
+
+Keep the request, inputs and allocator alive for every evaluation. Free
+each successful result. `UrlFailure` keeps the method and original cause.
+Its reason distinguishes `bad_argument` from `out_of_memory`. The returned
+URL is text. A decoded path can contain NUL, which the file service rejects.
+
+The [codec limits](https://github.com/smithersai/node-url-zig#input-limits)
+apply here. Use pre-normalized absolute local paths. Keep Node for relative
+filesystem paths, UNC names, arbitrary URL parsing and references beyond
+the simple module grammar. To undo this example, restore the first
+`src/main.zig` and check that `zig build run` prints `build file present = true`.
 
 ## Reproduce the comparison
 
@@ -241,5 +285,9 @@ on exit.
 child processes for 28 combinations of outcome, logging and teardown.
 It checks exit codes, cleanup and reporting order. A final marker
 confirms that the native command ran its deferred cleanup on return.
+
+[The URL comparison](tests/urls.mjs) checks 436 outcomes against the
+POSIX and Windows service layers, including invalid escapes, the error
+method and URL resolution relative to a module.
 
 [MIT license](LICENSE)

@@ -8,6 +8,10 @@
             .url = "https://github.com/smithersai/effect-zig/archive/a943bb60d90f7f8ca5325c3db12a48c9dde96033.tar.gz",
             .hash = "effect-0.1.0-LB4iIbQoAQCFTPNlibmKUSNe5KF7jylm8yHEhU2ujRCy",
         },
+        .node_url = .{
+            .url = "https://github.com/smithersai/node-url-zig/archive/6b7672353d9c1a82d5178e43864c22027d10b445.tar.gz",
+            .hash = "node_url-0.1.0-mU0x2qpqAADuWiubYfJvmMwHZ1dAKb91mrIdX1DCu9uc",
+        },
         .node_path = .{
             .url = "https://github.com/smithersai/node-path-zig/archive/a02ce9a0a51dfc0e0b524fe789bb86c73ceba554.tar.gz",
             .hash = "node_path-0.1.0-TO7dmT6AAADOq9sa0ri7OvKVxcI4uTBW2eDk3i3pc9q7",
