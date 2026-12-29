@@ -1,0 +1,164 @@
+//! Synchronous Effect services for lexical paths and bounded file reads.
+//! Accepts trusted paths. Directory handles select a working directory.
+//! They do not confine absolute paths, parent segments or symbolic links.
+const std = @import("std");
+const builtin = @import("builtin");
+pub const effect = @import("effect");
+pub const node_path = @import("node_path");
+const Text = []const u8;
+const Allocator = std.mem.Allocator;
+
+/// The path service key. Dialects are independent of the host I/O service.
+pub const Path = struct {
+    pub const Service = *const node_path.Dialect;
+};
+
+/// Each pointer refers to static storage. Use with provideService(Path, ...).
+pub const NodePath = struct {
+    pub const layerPosix: Path.Service = &node_path.posix;
+    pub const layerWin32: Path.Service = &node_path.win32;
+    pub const layer: Path.Service = if (builtin.os.tag == .windows) layerWin32 else layerPosix;
+};
+
+pub const FileSystem = struct {
+    pub const Service = *const NodeFileSystem;
+};
+
+/// The operation and path are retained even for native errors outside the
+/// mapped subset. The caller must keep the path alive while using this value.
+pub const Failure = struct {
+    operation: enum { exists, stat, read_file },
+    path: Text,
+    reason: enum { not_found, bad_argument, bad_resource, permission_denied, too_large, out_of_memory, other },
+    cause: anyerror,
+
+    fn from(op: @FieldType(Failure, "operation"), path: Text, err: anyerror) Failure {
+        return .{
+            .operation = op,
+            .path = path,
+            .reason = switch (err) {
+                error.FileNotFound => .not_found,
+                error.InvalidPath => .bad_argument,
+                error.IsDir, error.NotDir, error.SymLinkLoop, error.NotRegularFile => .bad_resource,
+                error.PermissionDenied, error.AccessDenied => .permission_denied,
+                error.StreamTooLong => .too_large,
+                error.OutOfMemory => .out_of_memory,
+                else => .other,
+            },
+            .cause = err,
+        };
+    }
+};
+
+pub const Info = struct {
+    kind: enum { file, directory, other },
+    size: u64,
+};
+
+fn validate(path: Text) !void {
+    if (path.len == 0) return error.FileNotFound;
+    if (std.mem.findScalar(u8, path, 0) != null or !std.unicode.utf8ValidateSlice(path)) return error.InvalidPath;
+}
+
+/// Borrow io and dir for all evaluations. All operations follow symlinks.
+/// Use on regular files in a trusted tree with no concurrent file replacement.
+pub const NodeFileSystem = struct {
+    io: std.Io,
+    dir: std.Io.Dir,
+
+    pub fn stat(self: *const NodeFileSystem, path: Text) !Info {
+        try validate(path);
+        // Linux statFile in Zig 0.17.1 can panic on ENAMETOOLONG. Check
+        // first, including names reached via a link. access folds NotDir
+        // into FileNotFound, so statFile must distinguish the two.
+        if (builtin.os.tag == .linux) {
+            self.dir.access(self.io, path, .{}) catch |err| switch (err) {
+                error.FileNotFound => {},
+                else => return err,
+            };
+        }
+        const entry = try self.dir.statFile(self.io, path, .{ .follow_symlinks = true });
+        return .{
+            .kind = switch (entry.kind) {
+                .file => .file,
+                .directory => .directory,
+                else => .other,
+            },
+            .size = entry.size,
+        };
+    }
+
+    /// Only a missing file or parent means false. Keep other errors visible.
+    pub fn exists(self: *const NodeFileSystem, path: Text) !bool {
+        _ = self.stat(path) catch |err| switch (err) {
+            error.FileNotFound => return false,
+            else => return err,
+        };
+        return true;
+    }
+
+    /// The caller owns the returned bytes. The inclusive limit applies both
+    /// to the initial file size and to bytes read if the file grows.
+    pub fn readFile(self: *const NodeFileSystem, allocator: Allocator, path: Text, max_bytes: usize) ![]u8 {
+        const info = try self.stat(path);
+        if (info.kind != .file) return error.NotRegularFile;
+        if (info.size > max_bytes) return error.StreamTooLong;
+        const bytes = try self.dir.readFileAlloc(self.io, path, allocator, .limited(max_bytes +| 1));
+        errdefer allocator.free(bytes);
+        if (bytes.len > max_bytes) return error.StreamTooLong;
+        return bytes;
+    }
+};
+
+/// Keep the request and its path alive for every run. Look up the provider
+/// and inspect the filesystem only when the plan is evaluated.
+pub const Metadata = struct {
+    path: Text,
+
+    pub fn exists(self: *const Metadata) @TypeOf(files().flatMap(self, check)) {
+        return files().flatMap(self, check);
+    }
+
+    pub fn stat(self: *const Metadata) @TypeOf(files().flatMap(self, inspect)) {
+        return files().flatMap(self, inspect);
+    }
+
+    fn check(self: *const Metadata, fs: FileSystem.Service) effect.Effect(bool, Failure) {
+        const Plan = effect.Effect(bool, Failure);
+        const present = fs.exists(self.path) catch |err| return Plan.fail(Failure.from(.exists, self.path, err));
+        return Plan.succeed(present);
+    }
+
+    fn inspect(self: *const Metadata, fs: FileSystem.Service) effect.Effect(Info, Failure) {
+        const Plan = effect.Effect(Info, Failure);
+        const info = fs.stat(self.path) catch |err| return Plan.fail(Failure.from(.stat, self.path, err));
+        return Plan.succeed(info);
+    }
+};
+
+/// Borrow the request and allocator for the plan lifetime. Free each
+/// successful result with the supplied allocator, including repeated runs.
+pub const Read = struct {
+    path: Text,
+    allocator: Allocator,
+    max_bytes: usize,
+
+    pub fn readFile(self: *const Read) @TypeOf(files().flatMap(self, read)) {
+        return files().flatMap(self, read);
+    }
+
+    fn read(self: *const Read, fs: FileSystem.Service) effect.Effect([]u8, Failure) {
+        const Plan = effect.Effect([]u8, Failure);
+        const bytes = fs.readFile(self.allocator, self.path, self.max_bytes) catch |err|
+            return Plan.fail(Failure.from(.read_file, self.path, err));
+        return Plan.succeed(bytes);
+    }
+};
+
+fn files() effect.Effect(FileSystem.Service, Failure) {
+    return effect.service(FileSystem, Failure);
+}
+
+test {
+    _ = @import("tests.zig");
+}
