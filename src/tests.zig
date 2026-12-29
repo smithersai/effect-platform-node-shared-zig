@@ -258,3 +258,143 @@ test "BigInt stat truncates towards zero and providers choose the date independe
     try t.expectEqual(@as(?i64, 1001), plan.provideService(api.FileSystem, &older).run().success.modified_at_ms);
     try t.expectEqual(@as(?i64, 1000), plan.provideService(api.FileSystem, &current).run().success.modified_at_ms);
 }
+
+const Command = struct {
+    const Exit = fx.Exit(u8, error{Usage});
+    const Plan = fx.Effect(u8, error{Usage});
+
+    outcome: Exit,
+    events: [8]u8 = undefined,
+    len: usize = 0,
+    code: ?u8 = null,
+
+    fn record(self: *Command, event: u8) void {
+        self.events[self.len] = event;
+        self.len += 1;
+    }
+
+    fn run(self: *Command) Exit {
+        self.record('R');
+        return self.outcome;
+    }
+
+    fn cleanup(self: *Command, _: Exit) void {
+        self.record('C');
+    }
+
+    fn report(self: *Command, exit: *const Exit) void {
+        self.record(switch (exit.*) {
+            .failure => 'F',
+            .defect => 'D',
+            else => unreachable,
+        });
+    }
+
+    fn teardown(self: *Command, exit: *const Exit, code: u8) u8 {
+        self.record('T');
+        self.code = code;
+        return if (exit.* == .success) exit.success else 42;
+    }
+
+    fn usage(_: error{Usage}) fx.ErrorStatus {
+        return .{ .code = 0 };
+    }
+};
+
+test "runMain runs the same plan once per call and reports after cleanup, before teardown" {
+    var cmd = Command{ .outcome = .{ .failure = error.Usage } };
+    const plan = Command.Plan.sync(&cmd, Command.run).onExit(&cmd, Command.cleanup);
+    const options: api.NodeRuntime.Options(@TypeOf(plan), *Command) = .{
+        .report = Command.report,
+        .policy = .{ .classify = Command.usage },
+        .teardown = Command.teardown,
+    };
+    try t.expectEqual(42, api.NodeRuntime.runMain(&plan, &cmd, options));
+    try t.expectEqual(0, cmd.code.?);
+    try t.expectEqualStrings("RCFT", cmd.events[0..cmd.len]);
+    cmd.outcome = .{ .success = 7 };
+    try t.expectEqual(7, api.NodeRuntime.runMain(&plan, &cmd, options));
+    try t.expectEqual(0, cmd.code.?);
+    try t.expectEqualStrings("RCFTRCT", cmd.events[0..cmd.len]);
+}
+
+test "defects and interrupts reach teardown and suppression affects only reporting" {
+    var cmd = Command{ .outcome = .{ .defect = "broken" } };
+    const plan = Command.Plan.sync(&cmd, Command.run);
+    try t.expectEqual(1, api.NodeRuntime.runMain(&plan, &cmd, .{ .report = Command.report }));
+    try t.expectEqualStrings("RD", cmd.events[0..cmd.len]);
+    try t.expectEqual(42, api.NodeRuntime.runMain(&plan, &cmd, .{
+        .report = Command.report,
+        .policy = .{ .disable_error_reporting = true },
+        .teardown = Command.teardown,
+    }));
+    try t.expectEqual(1, cmd.code.?);
+    cmd.outcome = .{ .interrupted = null };
+    try t.expectEqual(42, api.NodeRuntime.runMain(&plan, &cmd, .{
+        .report = Command.report,
+        .teardown = Command.teardown,
+    }));
+    try t.expectEqual(130, cmd.code.?);
+    try t.expectEqualStrings("RDRTRT", cmd.events[0..cmd.len]);
+}
+
+test "runMain accepts void and read-only callback contexts" {
+    const Handlers = struct {
+        fn never(_: void, _: *const Command.Exit) void {
+            unreachable;
+        }
+
+        fn check(expected: *const u8, exit: *const Command.Exit) void {
+            if (exit.defect[0] != expected.*) unreachable;
+        }
+    };
+    const ok = Command.Plan.succeed(255);
+    try t.expectEqual(0, api.NodeRuntime.runMain(&ok, {}, .{ .report = Handlers.never }));
+    const defect = Command.Plan.die("X");
+    const letter: u8 = 'X';
+    try t.expectEqual(1, api.NodeRuntime.runMain(&defect, &letter, .{ .report = Handlers.check }));
+}
+
+test "the caller preserves diagnostic storage through release, report and teardown" {
+    const Resource = struct {
+        scratch: [4]u8 = "gone".*,
+        saved: [4]u8 = undefined,
+        reported: bool = false,
+
+        fn use(self: *@This(), _: u8) Command.Plan {
+            self.saved = self.scratch;
+            return Command.Plan.die(&self.saved);
+        }
+
+        fn release(self: *@This(), _: u8, _: Command.Exit) void {
+            @memset(&self.scratch, 0);
+        }
+
+        fn report(self: *@This(), exit: *const Command.Exit) void {
+            self.reported = self.scratch[0] == 0 and std.mem.eql(u8, exit.defect, "gone");
+        }
+
+        fn teardown(self: *@This(), exit: *const Command.Exit, code: u8) u8 {
+            return if (self.reported and exit.defect.ptr == &self.saved) code else 99;
+        }
+    };
+    var r = Resource{};
+    const plan = Command.Plan.succeed(1).acquireUseRelease(&r, Resource.use, Resource.release);
+    try t.expectEqual(1, api.NodeRuntime.runMain(&plan, &r, .{
+        .report = Resource.report,
+        .teardown = Resource.teardown,
+    }));
+    try t.expect(r.reported);
+}
+
+test "a command without typed failures can still report a defect" {
+    const Report = struct {
+        fn write(did_report: *bool, exit: *const fx.Exit(void, noreturn)) void {
+            did_report.* = exit.* == .defect;
+        }
+    };
+    var did_report = false;
+    const command = fx.Effect(void, noreturn).die("broken");
+    try t.expectEqual(1, api.NodeRuntime.runMain(&command, &did_report, .{ .report = Report.write }));
+    try t.expect(did_report);
+}

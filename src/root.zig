@@ -1,10 +1,11 @@
-//! Synchronous Effect services for lexical paths and bounded file reads.
+//! Synchronous Effect services for command exits, lexical paths and bounded file reads.
 //! Accepts trusted paths. Directory handles select a working directory.
 //! They do not confine absolute paths, parent segments or symbolic links.
 const std = @import("std");
 const builtin = @import("builtin");
 pub const effect = @import("effect");
 pub const node_path = @import("node_path");
+pub const NodeRuntime = @import("runtime.zig");
 const Text = []const u8;
 const Allocator = std.mem.Allocator;
 

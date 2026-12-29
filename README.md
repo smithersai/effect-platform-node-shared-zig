@@ -4,7 +4,7 @@ Choose the path syntax for a build manifest and check the files it names.
 A caller supplies the directory and I/O service when it runs the plan.
 The same plan can inspect a different checkout on its next run.
 
-This package implements a **read-only subset** of
+This package implements a synchronous command runner and read-only services from
 [`@effect/platform-node-shared` 4.2.1](https://www.npmjs.com/package/@effect/platform-node-shared/v/4.2.1).
 It composes [effect-zig](https://github.com/smithersai/effect-zig)
 and [node-path-zig](https://github.com/smithersai/node-path-zig).
@@ -138,6 +138,73 @@ dialects. They control string operations only. The filesystem always
 uses the host OS. Import `platform.effect` and `platform.node_path` to
 share the exact module identities used by the package.
 
+## Return a command status
+
+Replace `src/main.zig` in the same project with this command. It handles
+a typed usage error and returns the code to the operating system.
+
+```zig
+const platform = @import("platform");
+const fx = platform.effect;
+const std = @import("std");
+const Fault = error{Usage};
+
+fn report(_: void, result: *const fx.Exit(void, Fault)) void {
+    switch (result.*) {
+        .failure => std.debug.print("usage error\n", .{}),
+        .defect => |message| std.debug.print("{s}\n", .{message}),
+        else => unreachable,
+    }
+}
+
+fn classify(_: Fault) fx.ErrorStatus {
+    return .{ .code = 2 };
+}
+
+pub fn main() u8 {
+    const plan = fx.Effect(void, Fault).fail(error.Usage);
+    return platform.NodeRuntime.runMain(&plan, {}, .{
+        .report = report,
+        .policy = .{ .classify = classify },
+    });
+}
+```
+
+Build and run the installed executable. A direct invocation lets you
+check the command's own status.
+
+```sh
+zig build
+status=0
+./zig-out/bin/inspect_files || status=$?
+test "$status" = 2
+```
+
+Expect `usage error` on standard error. Restore the previous example
+to continue inspecting files.
+
+`NodeRuntime.runMain` borrows a pointer to a plan and runs it once on
+the calling thread. Pass `{}` or a pointer as the callback context.
+The plan finishes its releases and exit callbacks before the runner
+applies [the status policy](https://github.com/smithersai/effect-zig#choose-a-command-exit-code).
+Success returns 0 and explicit interruption returns 130. Both are quiet.
+Typed failures and string defects default to 1 with a diagnostic. Only
+typed failures support custom codes and reporting preferences.
+
+Supply a `report` callback. The runner calls it once if reporting is
+requested. Set `.policy = .{ .disable_error_reporting = true }` to
+suppress diagnostics. Optional `teardown(context, exit, code) u8`
+runs last for every outcome. It can flush output and change the code.
+Both callbacks borrow the same exit for the duration of the call.
+Keep every referenced value alive through teardown. Copy diagnostic
+text to caller-owned storage before releasing a resource that owns it.
+
+This synchronous runner returns a byte to its caller. It starts no fiber,
+does no logging of its own and installs no process signal handlers.
+An OS signal or panic can stop the process before cleanup. Use the Node
+runtime for signal handling, asynchronous teardown and annotated defects.
+
+
 ## Scope and safe use
 
 Use trusted, stable directory trees and ordinary files. The directory
@@ -169,5 +236,10 @@ the original service again. It compares bytes, file kinds, sizes,
 modification times, presence and selected error categories, including
 link cycles and invalid paths. The harness removes its temporary directory
 on exit.
+
+[The command comparison](tests/runtime.mjs) starts both runners as
+child processes for 28 combinations of outcome, logging and teardown.
+It checks exit codes, cleanup and reporting order. A final marker
+confirms that the native command ran its deferred cleanup on return.
 
 [MIT license](LICENSE)
