@@ -131,10 +131,10 @@ pub const NodeFileSystem = struct {
         const info = try self.stat(path);
         if (info.kind != .file) return error.NotRegularFile;
         if (info.size > max_bytes) return error.StreamTooLong;
-        const bytes = try self.dir.readFileAlloc(self.io, path, allocator, .limited(max_bytes +| 1));
-        errdefer allocator.free(bytes);
-        if (bytes.len > max_bytes) return error.StreamTooLong;
-        return bytes;
+        // readFileAlloc rejects a stream as soon as it reaches the limit.
+        // Add one for this API's inclusive bound, even if the file grew
+        // after stat. The widest usize budget saturates at Io.Limit.unlimited.
+        return self.dir.readFileAlloc(self.io, path, allocator, .limited(max_bytes +| 1));
     }
 };
 

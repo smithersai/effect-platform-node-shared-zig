@@ -50,6 +50,9 @@ test "reads preserve bytes and enforce an inclusive limit, including zero" {
     const bytes = try fs.readFile(t.allocator, "binary", value.len);
     defer t.allocator.free(bytes);
     try t.expectEqualSlices(u8, value, bytes);
+    const unbounded = try fs.readFile(t.allocator, "binary", std.math.maxInt(usize));
+    defer t.allocator.free(unbounded);
+    try t.expectEqualSlices(u8, value, unbounded);
     const request = api.Read{ .allocator = t.allocator, .max_bytes = value.len - 1, .path = "binary" };
     const failure = request.readFile().provideService(api.FileSystem, &fs).run().failure;
     try t.expectEqual(.too_large, failure.reason);
@@ -178,6 +181,9 @@ test "stat errors propagate and an understated file size cannot bypass the read 
     try tmp.dir.writeFile(t.io, .{ .sub_path = "growing", .data = "more" });
     try t.expectError(error.StreamTooLong, fs.readFile(t.allocator, "growing", 1));
     try t.expectError(error.StreamTooLong, fs.readFile(t.allocator, "growing", 3));
+    const exact = try fs.readFile(t.allocator, "growing", 4);
+    defer t.allocator.free(exact);
+    try t.expectEqualStrings("more", exact);
 }
 
 test "Linux limits count bytes in each filename separately" {
