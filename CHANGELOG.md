@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Expose Node path 0.2.0 through `node_path`. Existing path services
+  and their default dialects stay the same. Use `platform.node_path` or
+  align your direct import with the new archive to share the dialect type.
+
 ## 0.2.0
 
 - Compare file modification dates with Bun 1.4.5 using `stat_runtime`

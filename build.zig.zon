@@ -13,8 +13,8 @@
             .hash = "node_url-0.1.0-mU0x2qpqAADuWiubYfJvmMwHZ1dAKb91mrIdX1DCu9uc",
         },
         .node_path = .{
-            .url = "https://github.com/smithersai/node-path-zig/archive/a02ce9a0a51dfc0e0b524fe789bb86c73ceba554.tar.gz",
-            .hash = "node_path-0.1.0-TO7dmT6AAADOq9sa0ri7OvKVxcI4uTBW2eDk3i3pc9q7",
+            .url = "https://github.com/smithersai/node-path-zig/archive/f27e6df2d1c7637bb30be171d43eca716bf5160a.tar.gz",
+            .hash = "node_path-0.2.0-TO7dmQmoAAAb5PWuz7V9blPWM_9hK_UjKbB4xgkNbXtS",
         },
     },
     .paths = .{ "build.zig", "build.zig.zon", "src", "examples", "tests", "README.md", "CHANGELOG.md", "LICENSE" },

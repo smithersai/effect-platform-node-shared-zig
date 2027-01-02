@@ -110,6 +110,18 @@ test "stat and reads follow live links and distinguish dangling links" {
     try t.expectEqualStrings("contents", data);
 }
 
+test "the shared POSIX path helpers take a working directory explicitly" {
+    const posix = api.node_path;
+    const resolved = try posix.resolvePosixAlloc(t.allocator, "/app", &.{ "old", "/output", "./a/../file.js" });
+    defer t.allocator.free(resolved);
+    try t.expectEqualStrings("/output/file.js", resolved);
+    const relative = try posix.relativePosixAlloc(t.allocator, "/app", "src", "/apple/src");
+    defer t.allocator.free(relative);
+    try t.expectEqualStrings("../../apple/src", relative);
+    try t.expectError(error.RelativeWorkingDirectory, posix.resolvePosixAlloc(t.allocator, ".", &.{"/output"}));
+    try t.expectError(error.RelativeWorkingDirectory, posix.relativePosixAlloc(t.allocator, ".", "/a", "/b"));
+}
+
 test "path providers have independent scopes and a host default" {
     const Parent = struct {
         fn parent(_: void, dialect: api.Path.Service) []const u8 {

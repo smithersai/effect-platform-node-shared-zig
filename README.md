@@ -129,6 +129,12 @@ a second module. Keep the package manager's hash check enabled.
 
 ### Upgrade and rollback
 
+If you also import `node_path` directly, update its URL and hash together
+to match [the manifest](build.zig.zon). A dialect from a different module
+cannot be used as a `platform.Path.Service`. Use `platform.node_path.posix`
+or `platform.NodePath.layerPosix` for the value or its pointer respectively.
+When rolling back, restore both dependency pins together.
+
 From the [previous candidate](https://github.com/smithersai/effect-platform-node-shared-zig/commit/a4270481fa87e37054071c5af32bb1f09fb291a2),
 save the original dependency entries and the sibling application's
 source and output. Update the library, run the unchanged application
@@ -234,6 +240,14 @@ Use `platform.effect.service(platform.Path, E)` with your failure type
 dialects. They control string operations only. The filesystem always
 uses the host OS. Import `platform.effect` and `platform.node_path` to
 share the exact module identities used by the package.
+
+The shared `platform.node_path` module now exposes the POSIX helpers
+from [0.2.0](https://github.com/smithersai/node-path-zig/tree/f27e6df2d1c7637bb30be171d43eca716bf5160a).
+For instance, `try platform.node_path.resolvePosixAlloc(a, "/app", &.{"src/../out"})`
+returns `/app/out`. Free the result with `a.free`. Both this function and
+`relativePosixAlloc` require an absolute working directory and return
+`error.RelativeWorkingDirectory` for a relative base. They always use POSIX
+syntax, independent of the injected path service.
 
 ## Return a command status
 
