@@ -38,3 +38,12 @@ jobs:
           test "$(node --version)" = v24.22.2
           npm ci --prefix tests --ignore-scripts --no-audit --no-fund
           zig build parity
+      - name: Compare file dates with Bun 1.4.5
+        run: |
+          curl -fsSL --retry 3 https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.4.5.tgz -o "$RUNNER_TEMP/bun.tgz"
+          echo "2165fd0442e8187014b4ca2791e49a35a6705f3464fa80f0e8c93e1c115777728760804d06c20646ea4c64f7203680db2692eeea00098c8a0854f66db75689d6  $RUNNER_TEMP/bun.tgz" | sha512sum -c -
+          mkdir "$RUNNER_TEMP/bun"
+          tar -xzf "$RUNNER_TEMP/bun.tgz" -C "$RUNNER_TEMP/bun" --strip-components=2 package/bin/bun
+          export PATH="$RUNNER_TEMP/bun:$PATH"
+          test "$(bun --version)" = 1.4.5
+          zig build bun-dates

@@ -61,13 +61,22 @@ pub const Info = struct {
     modified_at_ms: ?i64 = null,
 };
 
-/// Node stat with bigint enabled truncates fractional milliseconds.
-/// Ordinary numeric stat rounds to the nearest millisecond.
+/// Whether the caller requested integer or numeric stat fields.
 pub const StatMode = enum { bigint, number };
+
+/// Numeric stat dates use different conversions in Node and Bun.
+pub const StatRuntime = enum { node, bun };
 
 /// Project a native timestamp to Stats.mtime.getTime() in the selected
 /// mode. Keep the original timestamp for native ordering and expiry.
 pub fn modifiedAtMs(time: std.Io.Timestamp, mode: StatMode) ?i64 {
+    return modifiedAtMsFor(time, mode, .node);
+}
+
+/// Reproduce the selected runtime's Date projection. In numeric mode the
+/// floating-point addition can carry into the next millisecond before
+/// either runtime converts the result to a Date.
+pub fn modifiedAtMsFor(time: std.Io.Timestamp, mode: StatMode, runtime: StatRuntime) ?i64 {
     const limit = 8_640_000_000_000_000;
     if (mode == .bigint) {
         const ms = @divTrunc(time.nanoseconds, std.time.ns_per_ms);
@@ -78,6 +87,11 @@ pub fn modifiedAtMs(time: std.Io.Timestamp, mode: StatMode) ?i64 {
     const seconds: f64 = @floatFromInt(@divFloor(time.nanoseconds, std.time.ns_per_s));
     const nanos: f64 = @floatFromInt(@mod(time.nanoseconds, std.time.ns_per_s));
     const ms = seconds * std.time.ms_per_s + nanos / std.time.ns_per_ms;
+    if (runtime == .bun) {
+        // Date clips the floating-point value toward zero after checking
+        // the range. Integer division of the original time loses carries.
+        return if (@abs(ms) > limit) null else @intFromFloat(ms);
+    }
     const lower = @floor(ms);
     // Math.round chooses the later millisecond even before the Unix epoch.
     const rounded = if (ms - lower >= 0.5) lower + 1 else lower;
@@ -94,8 +108,10 @@ fn validate(path: Text) !void {
 pub const NodeFileSystem = struct {
     io: std.Io,
     dir: std.Io.Dir,
-    /// Match Effect 4.1.1 and 4.2.1 by default. Use number for 4.0.0-rc.108.
+    /// Effect 4.1.1 uses bigint. For 4.0.0-rc.108 select number and
+    /// choose the producer runtime. See the README for tested versions.
     stat_mode: StatMode = .bigint,
+    stat_runtime: StatRuntime = .node,
 
     pub fn stat(self: *const NodeFileSystem, path: Text) !Info {
         try validate(path);
@@ -116,7 +132,7 @@ pub const NodeFileSystem = struct {
                 else => .other,
             },
             .size = entry.size,
-            .modified_at_ms = modifiedAtMs(entry.mtime, self.stat_mode),
+            .modified_at_ms = modifiedAtMsFor(entry.mtime, self.stat_mode, self.stat_runtime),
         };
     }
 

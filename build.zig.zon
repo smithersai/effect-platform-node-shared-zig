@@ -1,6 +1,6 @@
 .{
     .name = .effect_platform_node_shared,
-    .version = "0.1.0",
+    .version = "0.2.0",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0xfd6c7bc8a4b09c84,
     .dependencies = .{

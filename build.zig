@@ -43,4 +43,17 @@ pub fn build(b: *std.Build) void {
         compare.addArtifactArg(runner);
         parity.dependOn(&compare.step);
     }
+
+    const dates = b.addExecutable(.{
+        .name = "bun-dates",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/bun-dates.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "platform", .module = lib }},
+        }),
+    });
+    const check_dates = b.addSystemCommand(&.{ "bun", "tests/bun-dates.mjs" });
+    check_dates.addArtifactArg(dates);
+    b.step("bun-dates", "Compare numeric and bigint file dates with Bun").dependOn(&check_dates.step);
 }

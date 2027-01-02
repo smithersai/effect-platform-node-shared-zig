@@ -252,11 +252,40 @@ test "BigInt stat truncates towards zero and providers choose the date independe
     const current = api.NodeFileSystem{ .io = .{ .userdata = t.io.userdata, .vtable = &table }, .dir = tmp.dir };
     var older = current;
     older.stat_mode = .number;
+    var bun = older;
+    bun.stat_runtime = .bun;
     const entry = api.Metadata{ .path = "." };
     const plan = entry.stat();
+    try t.expectEqual(@as(?i64, 1000), plan.provideService(api.FileSystem, &bun).run().success.modified_at_ms);
     try t.expectEqual(@as(?i64, 1000), plan.provideService(api.FileSystem, &current).run().success.modified_at_ms);
     try t.expectEqual(@as(?i64, 1001), plan.provideService(api.FileSystem, &older).run().success.modified_at_ms);
     try t.expectEqual(@as(?i64, 1000), plan.provideService(api.FileSystem, &current).run().success.modified_at_ms);
+}
+
+test "Bun numeric dates clip toward zero after floating point conversion" {
+    const limit = 8_640_000_000_000_000;
+    const samples = [_]struct { ns: i96, numeric: ?i64, bigint: ?i64 }{
+        .{ .ns = -1_500_001, .numeric = -1, .bigint = -1 },
+        .{ .ns = -999_999, .numeric = 0, .bigint = 0 },
+        .{ .ns = -1, .numeric = 0, .bigint = 0 },
+        .{ .ns = 0, .numeric = 0, .bigint = 0 },
+        .{ .ns = 500_000, .numeric = 0, .bigint = 0 },
+        .{ .ns = 1_000_600_000, .numeric = 1000, .bigint = 1000 },
+        .{ .ns = 1_735_116_390_032_999_999, .numeric = 1_735_116_390_033, .bigint = 1_735_116_390_032 },
+        .{ .ns = limit * 1_000_000, .numeric = limit, .bigint = limit },
+        .{ .ns = -limit * 1_000_000, .numeric = -limit, .bigint = -limit },
+        .{ .ns = (limit + 1) * 1_000_000, .numeric = null, .bigint = null },
+        .{ .ns = -(limit + 1) * 1_000_000, .numeric = null, .bigint = null },
+        .{ .ns = std.math.maxInt(i96), .numeric = null, .bigint = null },
+        .{ .ns = std.math.minInt(i96), .numeric = null, .bigint = null },
+    };
+    for (samples) |row| {
+        const time: std.Io.Timestamp = .{ .nanoseconds = row.ns };
+        try t.expectEqual(row.numeric, api.modifiedAtMsFor(time, .number, .bun));
+        try t.expectEqual(row.bigint, api.modifiedAtMsFor(time, .bigint, .bun));
+    }
+    try t.expectEqual(@as(?i64, 1001), api.modifiedAtMsFor(.{ .nanoseconds = 1_000_600_000 }, .number, .node));
+    try t.expectEqual(@as(?i64, -1), api.modifiedAtMsFor(.{ .nanoseconds = -1_500_000 }, .number, .node));
 }
 
 const Command = struct {

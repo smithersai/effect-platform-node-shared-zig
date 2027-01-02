@@ -9,7 +9,8 @@ This package implements a synchronous command runner and read-only services from
 It composes [effect-zig](https://github.com/smithersai/effect-zig),
 [node-path-zig](https://github.com/smithersai/node-path-zig) and
 [node-url-zig](https://github.com/smithersai/node-url-zig).
-The implementation runs synchronously in Zig.
+The implementation runs synchronously in Zig. The [Bun date option](#file-dates-in-bun)
+lets a service compare modification times with a Bun application.
 
 ## Read the example file
 
@@ -128,7 +129,7 @@ a second module. Keep the package manager's hash check enabled.
 
 ### Upgrade and rollback
 
-From the [previous candidate](https://github.com/smithersai/effect-platform-node-shared-zig/commit/ae9b5d347b260b6f5ac43ade596b216e03967ff7),
+From the [previous candidate](https://github.com/smithersai/effect-platform-node-shared-zig/commit/a4270481fa87e37054071c5af32bb1f09fb291a2),
 save the original dependency entries and the sibling application's
 source and output. Update the library, run the unchanged application
 and compare its output, then try the two runtime checks above.
@@ -136,7 +137,11 @@ The file check still prints `build file present = true` for `build.zig`
 and `build file present = false` for a missing file. A successful
 `readFile` still returns caller-owned bytes after the scope closes.
 
-There is no stored state to migrate. To roll back, restore the previous
+Existing callers keep Node date semantics. If you opt into Bun dates,
+rebuild metadata snapshots that store millisecond dates or record the
+runtime and stat mode alongside them. Reverting requires the same care.
+
+The library stores no state. To roll back, restore the previous
 library and consumer files together and rerun the starter. Remove the
 scratch clone and application when finished.
 
@@ -160,6 +165,46 @@ Use `platform.modifiedAtMs(timestamp, mode)` to compare a native
 `std.Io.Timestamp` with a Node file date. Values outside the JavaScript
 Date range give `null`. Keep the original nanoseconds for native ordering
 and expiration decisions. Different instants can give the same value.
+
+### File dates in Bun
+
+To compare file metadata with a Bun caller, set both the runtime and the
+mode used when the file was inspected. This example matches numeric
+stats from Bun 1.4.5 on Linux x86-64.
+
+```zig
+const files = platform.NodeFileSystem{
+    .io = init.io,
+    .dir = std.Io.Dir.cwd(),
+    .stat_runtime = .bun,
+    .stat_mode = .number,
+};
+const info = try files.stat("build.zig");
+```
+
+Only the modification date conversion changes. Reads, paths and the
+shape of `Info` stay the same. For an existing `std.Io.Timestamp`, call
+`platform.modifiedAtMsFor(time, .number, .bun)`. The two-argument
+`modifiedAtMs` retains its Node behavior.
+
+The following modes were observed separately through the file services
+installed by [Flows Proto](https://github.com/smithersai/flows-proto/blob/32eabeb6446c02b3c7700c29af2d8aca6c8c33c0/pnpm-lock.yaml)
+and [Smithers](https://github.com/smithersai/smithers/blob/0614fa99943d0d1e1b27941802d51f17569ba524/pnpm-lock.yaml).
+The repository test compares the underlying Bun APIs directly.
+
+| Bun 1.4.5 caller | Mode | 1,000,600,000 ns | 1,735,116,390,032,999,999 ns |
+|---|---|---:|---:|
+| Effect 4.0.0-rc.108 and 4.0.0-rc.109 | `.number` | 1,000 ms | 1,735,116,390,033 ms |
+| Effect 4.1.1 | `.bigint` | 1,000 ms | 1,735,116,390,032 ms |
+
+Bun truncates a numeric date toward zero after converting seconds and
+nanoseconds to floating-point milliseconds. That conversion can already
+have crossed into the next millisecond. The bigint path divides the
+original integer nanoseconds. Check other releases against their own
+file service before choosing a mode. Compare contents when deciding
+whether an artifact changed. Equal dates alone cannot prove equality.
+
+### Evaluating plans
 
 The methods return plans. Call `.provideService(platform.FileSystem, &fs)`
 on the plan, then `.run()`. Keep the request, path, allocator, directory
@@ -340,5 +385,20 @@ confirms that the native command ran its deferred cleanup on return.
 [The URL comparison](tests/urls.mjs) checks 436 outcomes against the
 POSIX and Windows service layers, including invalid escapes, the error
 method and URL resolution relative to a module.
+
+### Check Bun file dates
+
+From the checkout root, use Bun 1.4.5, Python 3 and a temporary Linux
+filesystem that preserves nanosecond timestamps from 1901 through 2100.
+
+```sh
+zig build bun-dates
+```
+
+The [test](tests/bun-dates.mjs) compares both modes on 1,899 files.
+Expect 80 timestamps where the two results differ. If the filesystem
+changes the supplied timestamps, set `TMPDIR` to a directory on a
+filesystem that supports the range and precision. The test deletes its
+temporary files on exit. It uses Bun’s built-in file APIs directly.
 
 [MIT license](LICENSE)
